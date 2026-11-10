@@ -26,13 +26,17 @@ import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 import java.util.zip.ZipFile;
 import jenkins.model.Jenkins;
+import net.sf.json.JSONArray;
+import net.sf.json.JSONObject;
 import org.apache.commons.io.IOUtils;
 import org.htmlunit.FailingHttpStatusCodeException;
 import org.htmlunit.Page;
+import org.htmlunit.html.DomElement;
+import org.htmlunit.html.DomNode;
 import org.htmlunit.html.HtmlButton;
-import org.htmlunit.html.HtmlDivision;
 import org.htmlunit.html.HtmlForm;
 import org.htmlunit.html.HtmlPage;
+import org.htmlunit.html.HtmlTemplate;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.xml.sax.SAXException;
@@ -267,25 +271,55 @@ public final class SupportTestUtils {
         {
             wc.login(userUnprivileged);
             HtmlPage page = wc.goTo(baseUrl);
-            HtmlDivision sidePanel = (HtmlDivision) page.getElementById("side-panel");
-            assertTrue(
-                    sidePanel
-                            .getElementsByAttribute("a", "title", action.getDisplayName())
-                            .isEmpty(),
+            assertEquals(
+                    0,
+                    countActionLinks(wc, page, baseUrl, action.getDisplayName()),
                     userUnprivileged + " should not be able to see the Support action");
         }
 
         {
             wc.login(userPrivileged);
             HtmlPage page = wc.goTo(baseUrl);
-            HtmlDivision sidePanel = (HtmlDivision) page.getElementById("side-panel");
-            assertEquals(
-                    1,
-                    sidePanel.getElementsByTagName("a").stream()
-                            .filter(htmlElement ->
-                                    htmlElement.getTextContent().trim().equals(action.getDisplayName()))
-                            .count());
+            assertEquals(1, countActionLinks(wc, page, baseUrl, action.getDisplayName()));
         }
+    }
+
+    /**
+     * Count the action links with the given display name, either in the side panel (classic UI) or in the
+     * app bar (new job page UI). The app bar has no action anchors: top-level actions are rendered as JSON inside
+     * a {@code <template>}, and the remaining ones are loaded by the overflow menu from {@code contextMenu?menu-only=true}.
+     */
+    private static long countActionLinks(JenkinsRule.WebClient wc, HtmlPage page, String baseUrl, String displayName)
+            throws Exception {
+        DomElement sidePanel = page.getElementById("side-panel");
+        if (sidePanel != null) {
+            return sidePanel.getElementsByTagName("a").stream()
+                    .filter(a -> a.getTextContent().trim().equals(displayName))
+                    .count();
+        }
+        long count = 0;
+        for (DomNode node : page.querySelectorAll("template")) {
+            String text = node instanceof HtmlTemplate template
+                    ? template.getContent().getTextContent()
+                    : node.getTextContent();
+            if (text != null && text.trim().startsWith("{")) {
+                count += countMenuItems(text.trim(), displayName);
+            }
+        }
+        String menuOnly = wc.goTo(baseUrl + "contextMenu?menu-only=true", "application/json")
+                .getWebResponse()
+                .getContentAsString();
+        return count + countMenuItems(menuOnly, displayName);
+    }
+
+    private static long countMenuItems(String json, String displayName) {
+        JSONArray items = JSONObject.fromObject(json).optJSONArray("items");
+        if (items == null) {
+            return 0;
+        }
+        return items.stream()
+                .filter(item -> item instanceof JSONObject o && displayName.equals(o.optString("displayName")))
+                .count();
     }
 
     /**

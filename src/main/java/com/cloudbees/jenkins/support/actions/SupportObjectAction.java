@@ -62,6 +62,11 @@ public abstract class SupportObjectAction<T extends AbstractModelObject> impleme
 
     @Override
     public String getIconFileName() {
+        // action.jelly restricts the side panel link to administrators; the app bar (new job page UI) does not use
+        // action.jelly, so hide the action from it for other users as well.
+        if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            return null;
+        }
         return "symbol-support plugin-support-core";
     }
 
