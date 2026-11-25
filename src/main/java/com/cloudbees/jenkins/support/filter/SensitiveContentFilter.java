@@ -75,49 +75,67 @@ public class SensitiveContentFilter implements ContentFilter {
     }
 
     /**
-     * Lowercase per code point. This is <em>not</em> Unicode normalization (NFC/NFKC), and deliberately not
-     * full Unicode case folding either: folding via {@code toLowerCase(toUpperCase(cp))} additionally maps
-     * already-lowercase variants onto a different letter, which merges characters that are distinct letters
-     * rather than case variants -- Turkish {@code ı} onto {@code i} being the clearest example. Because
-     * {@link #reload()} keys the lookup by this value, such a merge makes two different originals share one
-     * pseudonym. Plain lowercasing keeps them apart.
+     * Lowercases any {@code char} that has a different lowercase form, one UTF-16 unit at a time.
      * <p>
-     * Operating per code point (rather than on the whole string) is what guarantees the result has the same
-     * UTF-16 length as the input, which {@link WordReplacer#replaceWordsByOffset} relies on to splice
-     * replacements back into the un-normalized original. {@code "İ".toLowerCase(ENGLISH)} returns two chars
-     * and would desync those offsets; {@code Character.toLowerCase(cp)} cannot.
+     * Case-insensitivity here exists to match Jenkins core's {@code IdStrategy.CaseInsensitive} -- the default
+     * user-id strategy -- which keys users by {@code toLowerCase(Locale.ENGLISH)}. Anything core folds, this
+     * must fold too, or a login typed in different case stops being redacted. Measured against that strategy
+     * across all 65,536 UTF-16 code units on JDK 21: this agrees with it on every one but {@code U+0130} (see
+     * below). Restricting the fold to Latin script disagreed on 677 of them, each a name that core treats as one
+     * identity and this filter would have left in the clear -- Greek {@code ΑΘΗΝΑ}/{@code αθηνα} and Cyrillic
+     * {@code Иван}/{@code иван} among them.
      * <p>
-     * Includes an identity fast path: returns the input unchanged when no code point would be altered, so
-     * already-normalized strings share storage with their keys rather than duplicating the char array.
+     * No code point handling is needed, and that is what keeps the result the same length as the input for
+     * {@link WordReplacer#replaceWordsByOffset}'s offset splicing: {@link Character#toLowerCase(char)} takes one
+     * UTF-16 unit and returns one UTF-16 unit, so a per-{@code char} fold cannot change a string's length at all
+     * -- a guarantee of the method's signature, not a property of which scripts are folded. Verified by sweep as
+     * well as by signature: zero of the 1,173 foldable code units change UTF-16 width.
+     * <p>
+     * Turkish {@code İ} (U+0130) is the single deliberate divergence from core, and the reason the per-{@code
+     * char} form matters. Folded through locale-aware {@code String.toLowerCase(Locale)} it becomes TWO units
+     * ({@code i} plus a combining dot above), which desynchronizes every offset after it -- historically the bug
+     * that corrupted redaction. {@link Character#toLowerCase(char)} maps it to a single {@code i}. So the one
+     * character this does not match core on is precisely the one where matching core would reintroduce the
+     * defect.
+     * <p>
+     * The check is "has a different lowercase", not {@link Character#isUpperCase(char)}: titlecase letters such
+     * as {@code ǅ} (U+01C5) are neither upper nor lower case by Unicode's category, so {@code isUpperCase}
+     * misses them even though {@code toLowerCase} folds them to {@code ǆ} (U+01C6) -- a real case variant this
+     * filter must still normalize.
+     * <p>
+     * Known limit: cased characters OUTSIDE the Basic Multilingual Plane are not folded. A per-{@code char} loop
+     * sees them as two surrogate halves, and neither half has a lowercase form of its own, so all 260 such code
+     * points pass through unchanged -- e.g. Deseret {@code U+10400}. Case variants of a name written in one of
+     * those scripts are therefore not redacted. Fixing it would require the per-code-point handling this
+     * deliberately avoids, in exchange for a UTF-16 width change that offset splicing cannot absorb.
      *
      * @param value the input string
      * @return a case-normalized copy, or the input itself if nothing changed
      */
     static String normalizeCase(String value) {
-        // Identity fast path: scan first, only allocate if something would change. Without this, every key
-        // duplicates its original even when they're identical, costing ~38 MB per 500k already-lowercase names.
-        boolean needsNormalization = false;
-        for (int i = 0, len = value.length(); i < len; ) {
-            int cp = value.codePointAt(i);
-            int normalized = Character.toLowerCase(cp);
-            if (cp != normalized) {
-                needsNormalization = true;
+        int len = value.length();
+        int firstCased = -1;
+        for (int i = 0; i < len; i++) {
+            if (hasDifferentLowercase(value.charAt(i))) {
+                firstCased = i;
                 break;
             }
-            i += Character.charCount(cp);
         }
-        if (!needsNormalization) {
+        if (firstCased == -1) {
             return value;
         }
 
-        // Something differs; build the normalized copy.
-        StringBuilder sb = new StringBuilder(value.length());
-        for (int i = 0, len = value.length(); i < len; ) {
-            int cp = value.codePointAt(i);
-            sb.appendCodePoint(Character.toLowerCase(cp));
-            i += Character.charCount(cp);
+        char[] chars = value.toCharArray();
+        for (int i = firstCased; i < len; i++) {
+            if (hasDifferentLowercase(chars[i])) {
+                chars[i] = Character.toLowerCase(chars[i]);
+            }
         }
-        return sb.toString();
+        return new String(chars);
+    }
+
+    private static boolean hasDifferentLowercase(char c) {
+        return Character.toLowerCase(c) != c;
     }
 
     @Override

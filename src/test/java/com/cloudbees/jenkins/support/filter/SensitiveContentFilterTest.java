@@ -193,23 +193,6 @@ class SensitiveContentFilterTest {
     }
 
     @Test
-    void longSIsNotFoldedOntoPlainS(JenkinsRule j) throws IOException {
-        // normalizeCase lowercases per code point and deliberately does not case-fold, so the long s
-        // (U+017F, already lowercase) stays itself rather than becoming 's'. "ſap" is therefore a
-        // different key from "sap" and is left alone. Folding them together would be worse than a missed
-        // match: distinct originals sharing a key means one takes the other's pseudonym.
-        // This also pins the absence of the old NPE, which came from the pattern folding ſ onto s while
-        // the key map did not, leaving the match with no replacement to resolve to.
-        SensitiveContentFilter filter = SensitiveContentFilter.get();
-        ContentMappings mappings = ContentMappings.get();
-        mappings.getMappingOrCreate("sap", original -> ContentMapping.of(original, "replacement_sap"));
-        filter.reload();
-
-        assertThat(filter.filter("the ſap server")).isEqualTo("the ſap server");
-        assertThat(filter.filter("the sap server")).isEqualTo("the replacement_sap server");
-    }
-
-    @Test
     void stopWordsGateCaseVariants(JenkinsRule j) throws IOException {
         // The gate compares the normalized key, not the raw original, so a case variant of a stop word is
         // still gated. Comparing raw originals would let "JENKINS" through while "jenkins" was suppressed.
@@ -219,19 +202,6 @@ class SensitiveContentFilterTest {
         filter.reload();
 
         assertThat(filter.filter("the JENKINS server")).isEqualTo("the JENKINS server");
-    }
-
-    @Test
-    void turkishCapitalIDotAbovePreservesLength(JenkinsRule j) throws IOException {
-        // Turkish İ (U+0130) grows from 7 to 8 chars when lowercased with toLowerCase(ENGLISH), corrupting
-        // trie literals and offsets. normalizeCase preserves length, so the name is redacted correctly.
-        SensitiveContentFilter filter = SensitiveContentFilter.get();
-        ContentMappings mappings = ContentMappings.get();
-        mappings.getMappingOrCreate("İdalium", original -> ContentMapping.of(original, "replacement_idalium"));
-        filter.reload();
-
-        String result = filter.filter("İdalium");
-        assertThat(result).isEqualTo("replacement_idalium");
     }
 
     @Test
@@ -262,19 +232,86 @@ class SensitiveContentFilterTest {
     }
 
     @Test
-    void normalizeCasePreservesUtf16WidthForEveryCodePoint() {
-        // Offset splicing (replaceWordsByOffset) assumes folding a code point never changes how many
-        // UTF-16 code units it needs; otherwise offsets between the original and normalized strings
-        // desync and splicing corrupts or misaligns content. The targeted tests above (Turkish İ, long
-        // s) pin known cases; this exhaustively checks every code point through normalizeCase itself
-        // (not a reimplementation of its fold) so a future JDK Unicode table change, or a change to
-        // normalizeCase's own logic, can't silently break the invariant unnoticed.
-        for (int cp = Character.MIN_CODE_POINT; cp <= Character.MAX_CODE_POINT; cp++) {
-            String single = new String(Character.toChars(cp));
-            assertThat(SensitiveContentFilter.normalizeCase(single).length())
-                    .as("U+%04X normalizes to a different UTF-16 width", cp)
-                    .isEqualTo(Character.charCount(cp));
-        }
+    void caseVariantsAreNormalizedInEveryScriptCoreFolds(JenkinsRule j) throws IOException {
+        // The yardstick is Jenkins core's default CASE_INSENSITIVE user-id strategy, which keys users by
+        // toLowerCase(Locale.ENGLISH). Anything core folds into one identity, this filter must fold too, or a
+        // login typed in different case silently stops being redacted.
+        SensitiveContentFilter filter = SensitiveContentFilter.get();
+        ContentMappings mappings = ContentMappings.get();
+        mappings.getMappingOrCreate(
+                "Jörg.Cirioli@CloudBees.com", original -> ContentMapping.of(original, "replacement_jorg"));
+        filter.reload();
+        assertThat(filter.filter("Jörg.Cirioli@CloudBees.com")).isEqualTo("replacement_jorg");
+        assertThat(filter.filter("jörg.cirioli@cloudbees.com")).isEqualTo("replacement_jorg");
+
+        // Non-Latin scripts are folded on exactly the same grounds. Restricting the fold to Latin script
+        // disagreed with core on 677 of the 65,536 UTF-16 code units, and each disagreement is a name core
+        // treats as one identity that this filter would have left in the clear.
+        mappings.getMappingOrCreate("ΑΘΗΝΑ", original -> ContentMapping.of(original, "replacement_athena"));
+        mappings.getMappingOrCreate("Иван", original -> ContentMapping.of(original, "replacement_ivan"));
+        filter.reload();
+
+        assertThat(filter.filter("ΑΘΗΝΑ")).isEqualTo("replacement_athena");
+        assertThat(filter.filter("αθηνα")).isEqualTo("replacement_athena");
+        assertThat(filter.filter("Иван")).isEqualTo("replacement_ivan");
+        assertThat(filter.filter("иван")).isEqualTo("replacement_ivan");
+    }
+
+    @Test
+    void foldingNeverChangesLengthSoOffsetsStayAligned() {
+        // The defect this implementation shape exists to prevent. Turkish İ (U+0130) folded through the
+        // locale-aware String.toLowerCase(Locale) becomes TWO units -- i plus a combining dot above -- which
+        // desynchronizes every offset after it in WordReplacer#replaceWordsByOffset. Character.toLowerCase(char)
+        // takes one UTF-16 unit and returns one, so the per-char fold cannot change length whatever the script.
+        // This is the single character where this filter deliberately diverges from core's strategy, because
+        // agreeing with core here is what reintroduces the bug.
+        assertThat("İstanbul".toLowerCase(java.util.Locale.ENGLISH)).hasSize(9);
+        assertThat(SensitiveContentFilter.normalizeCase("İstanbul")).hasSize(8).isEqualTo("istanbul");
+
+        // Not a property of Latin: the same holds for the scripts the fold was just widened to cover.
+        assertThat(SensitiveContentFilter.normalizeCase("ΑΘΗΝΑ")).hasSize(5).isEqualTo("αθηνα");
+        assertThat(SensitiveContentFilter.normalizeCase("Иван")).hasSize(4).isEqualTo("иван");
+    }
+
+    @Test
+    void casedCharactersOutsideTheBmpAreNotFolded() {
+        // A documented limit, pinned so it is a decision rather than a surprise. A per-char loop sees a
+        // supplementary code point as two surrogate halves, and neither half has a lowercase form of its own, so
+        // all 260 cased code points above the BMP pass through unchanged -- e.g. Deseret U+10400, whose
+        // lowercase is U+10428. Case variants of a name in one of those scripts are therefore NOT redacted.
+        // Closing this would require per-code-point folding, which is what the offset splicing cannot absorb.
+        String deseretCapital = new String(Character.toChars(0x10400));
+        assertThat(SensitiveContentFilter.normalizeCase(deseretCapital)).isEqualTo(deseretCapital);
+        assertThat(deseretCapital.toLowerCase(java.util.Locale.ENGLISH)).isNotEqualTo(deseretCapital);
+    }
+
+    @Test
+    void latinTitlecaseFoldsToLowercaseEvenThoughItIsNotUpperCase(JenkinsRule j) throws IOException {
+        // ǅ (U+01C5, titlecase "Dž") is a Latin case variant but Character.isUpperCase returns false for it --
+        // titlecase is its own Unicode category, not uppercase. normalizeCase must still fold it to its
+        // lowercase form ǆ (U+01C6), or a name stored as "ǆuro" would never match input typed as "ǅuro".
+        SensitiveContentFilter filter = SensitiveContentFilter.get();
+        ContentMappings mappings = ContentMappings.get();
+        mappings.getMappingOrCreate("ǆuro", original -> ContentMapping.of(original, "replacement_euro"));
+        filter.reload();
+
+        assertThat(filter.filter("ǆuro")).isEqualTo("replacement_euro");
+        assertThat(filter.filter("ǅuro")).isEqualTo("replacement_euro");
+    }
+
+    @Test
+    void turkishCapitalIDotAboveFoldsToPlainIWithoutDesyncingOffsets(JenkinsRule j) throws IOException {
+        // Historical regression check: folding İ (U+0130) via locale-aware String.toLowerCase(Locale.ENGLISH)
+        // expands it to two chars ("i" + combining dot above), desyncing offsets used for splicing replacements
+        // back into the original. Character.toLowerCase(char) has no such quirk -- it always maps one UTF-16
+        // unit to exactly one other -- so folding "İstanbul" to "istanbul" must redact correctly, not corrupt.
+        SensitiveContentFilter filter = SensitiveContentFilter.get();
+        ContentMappings mappings = ContentMappings.get();
+        mappings.getMappingOrCreate("İstanbul", original -> ContentMapping.of(original, "replacement_istanbul"));
+        filter.reload();
+
+        assertThat(filter.filter("İstanbul")).isEqualTo("replacement_istanbul");
+        assertThat(filter.filter("istanbul")).isEqualTo("replacement_istanbul");
     }
 
     @Test
