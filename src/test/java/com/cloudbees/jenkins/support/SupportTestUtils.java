@@ -29,11 +29,10 @@ import jenkins.model.Jenkins;
 import org.apache.commons.io.IOUtils;
 import org.htmlunit.FailingHttpStatusCodeException;
 import org.htmlunit.Page;
-import org.htmlunit.html.DomElement;
 import org.htmlunit.html.HtmlButton;
-import org.htmlunit.html.HtmlElement;
 import org.htmlunit.html.HtmlForm;
 import org.htmlunit.html.HtmlPage;
+import org.jvnet.hudson.test.Actions;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.xml.sax.SAXException;
@@ -268,38 +267,16 @@ public final class SupportTestUtils {
         {
             wc.login(userUnprivileged);
             HtmlPage page = wc.goTo(baseUrl);
-            assertEquals(
-                    0,
-                    countActionLinks(page, action.getDisplayName()),
+            assertFalse(
+                    Actions.hasAction(page, action.getDisplayName()),
                     userUnprivileged + " should not be able to see the Support action");
         }
 
         {
             wc.login(userPrivileged);
             HtmlPage page = wc.goTo(baseUrl);
-            assertEquals(1, countActionLinks(page, action.getDisplayName()));
+            assertTrue(Actions.hasAction(page, action.getDisplayName()));
         }
-    }
-
-    /**
-     * Count the links to actions with the given display name, opening the app bar overflow menu first if there is
-     * one so that its actions are rendered.
-     */
-    private static long countActionLinks(HtmlPage page, String displayName) throws Exception {
-        HtmlElement overflowButton = page.querySelector("[data-testid='app-bar-overflow-button']");
-        // TODO can be removed after baseline is above https://github.com/jenkinsci/jenkins/pull/27447
-        if (overflowButton == null) {
-            DomElement sidePanel = page.getElementById("side-panel");
-            return sidePanel.getElementsByTagName("a").stream()
-                    .filter(a -> a.getTextContent().trim().equals(displayName))
-                    .count();
-        }
-        overflowButton.focus();
-        overflowButton.click();
-        page.getWebClient().waitForBackgroundJavaScript(5000);
-        return page.getAnchors().stream()
-                .filter(a -> a.getTextContent().trim().equals(displayName))
-                .count();
     }
 
     /**
