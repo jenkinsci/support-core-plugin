@@ -30,9 +30,9 @@ import org.apache.commons.io.IOUtils;
 import org.htmlunit.FailingHttpStatusCodeException;
 import org.htmlunit.Page;
 import org.htmlunit.html.HtmlButton;
-import org.htmlunit.html.HtmlDivision;
 import org.htmlunit.html.HtmlForm;
 import org.htmlunit.html.HtmlPage;
+import org.jvnet.hudson.test.Actions;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.xml.sax.SAXException;
@@ -267,24 +267,15 @@ public final class SupportTestUtils {
         {
             wc.login(userUnprivileged);
             HtmlPage page = wc.goTo(baseUrl);
-            HtmlDivision sidePanel = (HtmlDivision) page.getElementById("side-panel");
-            assertTrue(
-                    sidePanel
-                            .getElementsByAttribute("a", "title", action.getDisplayName())
-                            .isEmpty(),
+            assertFalse(
+                    Actions.hasAction(page, action.getDisplayName()),
                     userUnprivileged + " should not be able to see the Support action");
         }
 
         {
             wc.login(userPrivileged);
             HtmlPage page = wc.goTo(baseUrl);
-            HtmlDivision sidePanel = (HtmlDivision) page.getElementById("side-panel");
-            assertEquals(
-                    1,
-                    sidePanel.getElementsByTagName("a").stream()
-                            .filter(htmlElement ->
-                                    htmlElement.getTextContent().trim().equals(action.getDisplayName()))
-                            .count());
+            assertTrue(Actions.hasAction(page, action.getDisplayName()));
         }
     }
 
