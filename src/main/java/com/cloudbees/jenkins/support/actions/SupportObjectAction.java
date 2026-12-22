@@ -62,6 +62,10 @@ public abstract class SupportObjectAction<T extends AbstractModelObject> impleme
 
     @Override
     public String getIconFileName() {
+        // Only administrators can generate a bundle, so hide the action from everyone else.
+        if (!Jenkins.get().hasPermission(Jenkins.ADMINISTER)) {
+            return null;
+        }
         return "symbol-support plugin-support-core";
     }
 
