@@ -24,6 +24,7 @@
 
 package com.cloudbees.jenkins.support;
 
+import com.cloudbees.jenkins.support.util.Preloader;
 import com.cloudbees.jenkins.support.util.StreamUtils;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import io.jenkins.lib.support_log_formatter.SupportLogFormatter;
@@ -39,6 +40,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.TimeZone;
@@ -54,6 +56,62 @@ import net.jcip.annotations.GuardedBy;
  * @author Stephen Connolly
  */
 public class SupportLogHandler extends Handler {
+
+    /**
+     * Every class that this one, and {@link StreamUtils}, link against.
+     * This class may be defined by a {@code hudson.remoting.RemoteClassLoader} on an agent,
+     * where {@link #publish} and {@link #close} may be called on the thread that dispatches Remoting commands.
+     * It is too late to load any classes then; see {@link Preloader}.
+     * {@code PreloadedTypesTest.supportLogHandler} checks that the list is complete.
+     * The same goes for {@code invokedynamic}, so lambdas and string concatenation with {@code +} are avoided.
+     */
+    static final String[] PRELOADED_TYPES = {
+        "com.cloudbees.jenkins.support.SupportLogHandler",
+        "com.cloudbees.jenkins.support.SupportLogHandler$ByLastModified",
+        "com.cloudbees.jenkins.support.SupportLogHandler$LogFileFilter",
+        "com.cloudbees.jenkins.support.util.Preloader",
+        "com.cloudbees.jenkins.support.util.StreamUtils",
+        "io.jenkins.lib.support_log_formatter.SupportLogFormatter",
+        "java.io.BufferedOutputStream",
+        "java.io.Closeable",
+        "java.io.File",
+        "java.io.FileNotFoundException",
+        "java.io.FileOutputStream",
+        "java.io.FilenameFilter",
+        "java.io.IOException",
+        "java.io.OutputStream",
+        "java.io.OutputStreamWriter",
+        "java.io.Writer",
+        "java.lang.Character",
+        "java.lang.Class",
+        "java.lang.IllegalStateException",
+        "java.lang.Long",
+        "java.lang.Math",
+        "java.lang.Object",
+        "java.lang.SecurityException",
+        "java.lang.String",
+        "java.lang.StringBuilder",
+        "java.lang.Throwable",
+        "java.nio.ByteBuffer",
+        "java.nio.charset.Charset",
+        "java.nio.charset.StandardCharsets",
+        "java.text.SimpleDateFormat",
+        "java.util.ArrayList",
+        "java.util.Arrays",
+        "java.util.Comparator",
+        "java.util.Date",
+        "java.util.List",
+        "java.util.TimeZone",
+        "java.util.concurrent.locks.Lock",
+        "java.util.concurrent.locks.ReentrantLock",
+        "java.util.logging.Formatter",
+        "java.util.logging.Handler",
+        "java.util.logging.LogRecord",
+    };
+
+    static {
+        Preloader.load(SupportLogHandler.class, PRELOADED_TYPES);
+    }
 
     private final Lock outputLock = new ReentrantLock();
     private final int fileSize;
@@ -135,18 +193,16 @@ public class SupportLogHandler extends Handler {
         try {
             setFile(null);
             if (logDirectry != null) {
-                setFile(new File(logDirectry, logFilePrefix + "_" + dateFormat.format(new Date()) + ".log"));
-                File[] files = logDirectry.listFiles(new FilenameFilter() {
-                    public boolean accept(File dir, String name) {
-                        return name.startsWith(logFilePrefix) && name.endsWith(".log");
-                    }
-                });
+                setFile(new File(
+                        logDirectry,
+                        new StringBuilder(logFilePrefix)
+                                .append('_')
+                                .append(dateFormat.format(new Date()))
+                                .append(".log")
+                                .toString()));
+                File[] files = logDirectry.listFiles(new LogFileFilter(logFilePrefix));
                 if (files != null && files.length > maxFiles) {
-                    Arrays.sort(files, (o1, o2) -> {
-                        long lm1 = o1.lastModified();
-                        long lm2 = o2.lastModified();
-                        return Long.compare(lm1, lm2);
-                    });
+                    Arrays.sort(files, new ByLastModified());
                     for (int i = 0; i < files.length - maxFiles; i++) {
                         files[i].delete();
                     }
@@ -234,7 +290,6 @@ public class SupportLogHandler extends Handler {
                 parentFile.mkdirs();
             }
 
-            StreamUtils.closeQuietly(null); // ensure class is loaded so close() can succeed
             boolean success = false;
             FileOutputStream fos = null;
             BufferedOutputStream bos = null;
@@ -255,6 +310,28 @@ public class SupportLogHandler extends Handler {
             }
         } finally {
             outputLock.unlock();
+        }
+    }
+
+    // Named classes rather than lambdas or anonymous classes so that PRELOADED_TYPES can refer to them.
+
+    private static final class LogFileFilter implements FilenameFilter {
+        private final String prefix;
+
+        LogFileFilter(String prefix) {
+            this.prefix = prefix;
+        }
+
+        @Override
+        public boolean accept(File dir, String name) {
+            return name.startsWith(prefix) && name.endsWith(".log");
+        }
+    }
+
+    private static final class ByLastModified implements Comparator<File> {
+        @Override
+        public int compare(File o1, File o2) {
+            return Long.compare(o1.lastModified(), o2.lastModified());
         }
     }
 }

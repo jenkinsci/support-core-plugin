@@ -99,7 +99,7 @@
     <dependency>
       <groupId>io.jenkins.lib</groupId>
       <artifactId>support-log-formatter</artifactId>
-      <version>121.v4db_e40a_98359</version>
+      <version>124.vfea_235034827</version>
     </dependency>
     <!-- regular dependencies -->
     <dependency>

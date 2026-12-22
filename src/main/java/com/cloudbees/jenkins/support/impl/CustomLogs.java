@@ -3,6 +3,7 @@ package com.cloudbees.jenkins.support.impl;
 import com.cloudbees.jenkins.support.api.Component;
 import com.cloudbees.jenkins.support.api.Container;
 import com.cloudbees.jenkins.support.api.FileContent;
+import com.cloudbees.jenkins.support.util.Preloader;
 import edu.umd.cs.findbugs.annotations.NonNull;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import hudson.Extension;
@@ -13,14 +14,10 @@ import hudson.logging.LogRecorder;
 import hudson.model.PeriodicWork;
 import hudson.security.Permission;
 import hudson.triggers.SafeTimerTask;
-import hudson.util.CopyOnWriteList;
-import hudson.util.io.RewindableFileOutputStream;
 import hudson.util.io.RewindableRotatingFileOutputStream;
 import io.jenkins.lib.support_log_formatter.SupportLogFormatter;
 import java.io.File;
 import java.io.IOException;
-import java.io.PrintWriter;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -167,22 +164,46 @@ public class CustomLogs extends Component {
 
         private final Map<String, LogFile> logFiles = new HashMap<String, LogFile>();
 
-        /** JENKINS-27669: try to preload classes that will be needed by {@link #publish} */
-        CustomHandler() {
-            Arrays.hashCode(new Class<?>[] {
-                Map.Entry.class,
-                LogRecorder.class,
-                LogRecorder.Target.class,
-                LogFile.class,
-                RewindableFileOutputStream.class,
-                RewindableRotatingFileOutputStream.class,
-                StreamHandler.class,
-                SupportLogFormatter.class,
-                LogFlusher.class,
-                CopyOnWriteList.class,
-                PrintWriter.class,
-                Throwable.class,
-            });
+        /**
+         * JENKINS-27669: preload every class that {@link #publish} will need,
+         * since it might be called while the plugin class loader is shutting down, when it is too late to load more.
+         * {@code PreloadedTypesTest.customHandler} checks that the list is complete.
+         */
+        static final String[] PRELOADED_TYPES = {
+            "com.cloudbees.jenkins.support.impl.CustomLogs",
+            "com.cloudbees.jenkins.support.impl.CustomLogs$CustomHandler",
+            "com.cloudbees.jenkins.support.impl.CustomLogs$LogFile",
+            "com.cloudbees.jenkins.support.impl.CustomLogs$LogFlusher",
+            "com.cloudbees.jenkins.support.util.Preloader",
+            "hudson.logging.LogRecorder",
+            "hudson.logging.LogRecorder$Target",
+            "hudson.util.CopyOnWriteList",
+            "hudson.util.io.RewindableFileOutputStream",
+            "hudson.util.io.RewindableRotatingFileOutputStream",
+            "io.jenkins.lib.support_log_formatter.SupportLogFormatter",
+            "java.io.File",
+            "java.io.IOException",
+            "java.io.PrintWriter",
+            "java.lang.Boolean",
+            "java.lang.Class",
+            "java.lang.Object",
+            "java.lang.SecurityException",
+            "java.lang.String",
+            "java.lang.StringBuilder",
+            "java.lang.Throwable",
+            "java.util.HashMap",
+            "java.util.Iterator",
+            "java.util.List",
+            "java.util.Map",
+            "java.util.Map$Entry",
+            "java.util.logging.Handler",
+            "java.util.logging.LogRecord",
+            "java.util.logging.Logger",
+            "java.util.logging.StreamHandler",
+        };
+
+        static {
+            Preloader.load(CustomHandler.class, PRELOADED_TYPES);
         }
 
         @Override
@@ -202,7 +223,7 @@ public class CustomLogs extends Component {
                             }
                             logFile.publish(record);
                         } catch (IOException x) {
-                            LOGGER.warning("Error while publishing log records for '" + name);
+                            LOGGER.warning("Error while publishing log records for '".concat(name));
                         }
                     }
                 }
