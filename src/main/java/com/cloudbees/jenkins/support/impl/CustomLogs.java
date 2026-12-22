@@ -80,7 +80,7 @@ public class CustomLogs extends Component {
         for (final LogRecorder recorder : logRecorders) {
             String name = recorder.getName();
             String entryName = "nodes/master/logs/custom/{0}.log"; // name to be filtered in the bundle
-            File storedFile = new File(customLogs, name + ".log");
+            File storedFile = new File(customLogs, name.concat(".log"));
             if (storedFile.isFile()) {
                 result.add(new FileContent(entryName, new String[] {name}, storedFile));
             } else {
@@ -119,41 +119,6 @@ public class CustomLogs extends Component {
         }
     }
 
-    private static final class LogFile {
-        private final RewindableRotatingFileOutputStream stream;
-        private final Handler handler;
-        private int count;
-
-        @SuppressFBWarnings(
-                value = "RV_RETURN_VALUE_IGNORED_BAD_PRACTICE",
-                justification = "if mkdirs fails, will just get a stack trace later")
-        LogFile(String name, File customLogs) throws IOException {
-            customLogs.mkdirs();
-            stream = new RewindableRotatingFileOutputStream(new File(customLogs, name + ".log"), MAX_ROTATE_LOGS);
-            // TODO there is no way to avoid rotating when first opened; if .rewind is skipped, the file is just
-            // truncated
-            stream.rewind();
-            handler = new StreamHandler(stream, new SupportLogFormatter());
-            handler.setLevel(Level.ALL);
-            count = 0;
-        }
-
-        void publish(LogRecord record) throws IOException {
-            boolean rewind = false;
-            synchronized (this) {
-                if (count++ > 9999) { // make sure it does not get enormous during a single session
-                    count = 0;
-                    rewind = true;
-                }
-            }
-            if (rewind) {
-                stream.rewind();
-            }
-            handler.publish(record);
-            LogFlusher.scheduleFlush(handler);
-        }
-    }
-
     @Initializer(after = InitMilestone.SYSTEM_CONFIG_ADAPTED, before = InitMilestone.JOB_LOADED)
     @Restricted(NoExternalUse.class)
     public void startCustomHandler() {
@@ -172,7 +137,7 @@ public class CustomLogs extends Component {
         static final String[] PRELOADED_TYPES = {
             "com.cloudbees.jenkins.support.impl.CustomLogs",
             "com.cloudbees.jenkins.support.impl.CustomLogs$CustomHandler",
-            "com.cloudbees.jenkins.support.impl.CustomLogs$LogFile",
+            "com.cloudbees.jenkins.support.impl.CustomLogs$CustomHandler$LogFile",
             "com.cloudbees.jenkins.support.impl.CustomLogs$LogFlusher",
             "com.cloudbees.jenkins.support.util.Preloader",
             "hudson.logging.LogRecorder",
@@ -183,6 +148,7 @@ public class CustomLogs extends Component {
             "io.jenkins.lib.support_log_formatter.SupportLogFormatter",
             "java.io.File",
             "java.io.IOException",
+            "java.io.OutputStream",
             "java.io.PrintWriter",
             "java.lang.Boolean",
             "java.lang.Class",
@@ -196,7 +162,9 @@ public class CustomLogs extends Component {
             "java.util.List",
             "java.util.Map",
             "java.util.Map$Entry",
+            "java.util.logging.Formatter",
             "java.util.logging.Handler",
+            "java.util.logging.Level",
             "java.util.logging.LogRecord",
             "java.util.logging.Logger",
             "java.util.logging.StreamHandler",
@@ -204,6 +172,43 @@ public class CustomLogs extends Component {
 
         static {
             Preloader.load(CustomHandler.class, PRELOADED_TYPES);
+        }
+
+        // Nested so that PreloadedTypesTest checks its links too.
+        private static final class LogFile {
+            private final RewindableRotatingFileOutputStream stream;
+            private final Handler handler;
+            private int count;
+
+            @SuppressFBWarnings(
+                    value = "RV_RETURN_VALUE_IGNORED_BAD_PRACTICE",
+                    justification = "if mkdirs fails, will just get a stack trace later")
+            LogFile(String name, File customLogs) throws IOException {
+                customLogs.mkdirs();
+                stream = new RewindableRotatingFileOutputStream(
+                        new File(customLogs, name.concat(".log")), MAX_ROTATE_LOGS);
+                // TODO there is no way to avoid rotating when first opened; if .rewind is skipped, the file is just
+                // truncated
+                stream.rewind();
+                handler = new StreamHandler(stream, new SupportLogFormatter());
+                handler.setLevel(Level.ALL);
+                count = 0;
+            }
+
+            void publish(LogRecord record) throws IOException {
+                boolean rewind = false;
+                synchronized (this) {
+                    if (count++ > 9999) { // make sure it does not get enormous during a single session
+                        count = 0;
+                        rewind = true;
+                    }
+                }
+                if (rewind) {
+                    stream.rewind();
+                }
+                handler.publish(record);
+                LogFlusher.scheduleFlush(handler);
+            }
         }
 
         @Override

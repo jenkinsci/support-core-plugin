@@ -35,6 +35,7 @@ import java.io.FileOutputStream;
 import java.io.FilenameFilter;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.io.Serializable;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -81,6 +82,7 @@ public class SupportLogHandler extends Handler {
         "java.io.IOException",
         "java.io.OutputStream",
         "java.io.OutputStreamWriter",
+        "java.io.Serializable",
         "java.io.Writer",
         "java.lang.Character",
         "java.lang.Class",
@@ -328,7 +330,7 @@ public class SupportLogHandler extends Handler {
         }
     }
 
-    private static final class ByLastModified implements Comparator<File> {
+    private static final class ByLastModified implements Comparator<File>, Serializable {
         @Override
         public int compare(File o1, File o2) {
             return Long.compare(o1.lastModified(), o2.lastModified());
